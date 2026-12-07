@@ -5,53 +5,56 @@ from multilingual.pipeline import multilingual_pipeline
 from multilingual.cross_language_comparison import compare_languages
 
 from checker import extract_pdf_text, verify_claims
+from nli_checker import check_claim_nli
 
 
-# PAGE CONFIGURATION
+# ==========================================
+# 1. PAGE CONFIGURATION
+# ==========================================
+
 st.set_page_config(
     page_title="LLM Hallucination Checker",
     page_icon="🔍",
     layout="wide"
 )
 
-
-# APPLICATION TITLE
 st.title("🔍 LLM Hallucination Checker")
 
+st.subheader(
+    "Multilingual AI-Based Answer Verification System"
+)
+
 st.write(
-    "Verify AI-generated answers using PDF documents "
-    "and multilingual processing."
+    "Upload a reference PDF and enter an AI-generated answer "
+    "to check whether its claims are supported by the document."
 )
 
 
 # ==========================================
-# SECTION 1: PDF UPLOAD
+# 2. PDF UPLOAD
 # ==========================================
-
-st.header("1. Upload Reference PDF")
 
 uploaded_file = st.file_uploader(
-    "Upload your PDF document",
-    type=["pdf"],
-    key="pdf_upload"
+    "Upload Reference PDF",
+    type=["pdf"]
 )
 
 
 # ==========================================
-# SECTION 2: AI ANSWER VERIFICATION
+# 3. AI ANSWER INPUT
 # ==========================================
-
-st.header("2. Enter AI-Generated Answer")
 
 answer = st.text_area(
-    "Enter your AI-generated answer",
-    height=180,
-    placeholder="Enter an answer in English, Malayalam, or Tamil...",
-    key="ai_answer"
+    "Enter AI-Generated Answer",
+    height=200
 )
 
 
-if st.button("Check Answer", key="check_answer"):
+# ==========================================
+# 4. CHECK ANSWER
+# ==========================================
+
+if st.button("Check Answer"):
 
     if uploaded_file is None:
 
@@ -65,193 +68,237 @@ if st.button("Check Answer", key="check_answer"):
 
         try:
 
-            with st.spinner("Reading PDF document..."):
-
-                pdf_text = extract_pdf_text(uploaded_file)
+            # Extract PDF text
+            pdf_text = extract_pdf_text(uploaded_file)
 
             if not pdf_text.strip():
 
-                st.error(
-                    "No readable text found in the PDF."
-                )
+                st.error("No readable text found in the PDF.")
 
             else:
 
                 st.success("PDF text extracted successfully!")
 
-                with st.spinner("Processing your answer..."):
+                # ==========================================
+                # 5. MULTILINGUAL PROCESSING
+                # ==========================================
 
-                    result = multilingual_pipeline(answer)
+                st.header("1. Multilingual Processing")
 
-                if "error" in result:
+                result = multilingual_pipeline(answer)
+
+                if result.get("error"):
 
                     st.error(result["error"])
 
                 else:
 
-                    st.subheader("Multilingual Processing Results")
-
                     st.write(
-                        "Detected Language:",
+                        "**Detected Language:**",
                         result["language"]
                     )
 
-                    st.write("Cleaned Text:")
+                    st.write("**Cleaned Text:**")
                     st.write(result["cleaned_text"])
 
-                    st.write("Extracted Claims:")
+                    st.write("**Extracted Claims:**")
 
-                    for i, claim in enumerate(
-                        result["claims"], start=1
-                    ):
+                    for item in result["claims"]:
 
-                        st.write(f"{i}. {claim}")
+                        if isinstance(item, dict):
+                            st.write("•", item["claim"])
+                        else:
+                            st.write("•", item)
 
-                    st.write("English Translation:")
+                    st.write("**Complete English Translation:**")
                     st.write(result["translated_text"])
 
-                    # PDF VERIFICATION
+                    # ==========================================
+                    # 6. TF-IDF SIMILARITY VERIFICATION
+                    # ==========================================
 
-                    st.subheader("PDF Verification Results")
+                    st.header(
+                        "2. TF-IDF Similarity Verification"
+                    )
+
+                    st.info(
+                        "TF-IDF measures textual similarity. "
+                        "It does not independently prove factual accuracy."
+                    )
+
+                    # Use English-translated claims
+                    english_claims = [
+                        item["english_claim"]
+                        for item in result["translated_claims"]
+                    ]
 
                     verification_results = verify_claims(
-                        result["claims"],
+                        english_claims,
                         pdf_text
                     )
 
-                    if not verification_results:
+                    for index, verification in enumerate(
+                        verification_results
+                    ):
 
-                        st.info("No claims were extracted.")
-
-                    for item in verification_results:
-
-                        st.write("Claim:", item["claim"])
+                        st.subheader(f"Claim {index + 1}")
 
                         st.write(
-                            "Similarity Score:",
-                            item["similarity"]
+                            "**English Claim:**",
+                            verification["claim"]
                         )
 
-                        if item["status"] == "Supported":
+                        st.write(
+                            "**Similarity Status:**",
+                            verification["status"]
+                        )
 
-                            st.success("Supported")
+                        st.write(
+                            "**Similarity Score:**",
+                            verification["similarity"]
+                        )
 
-                        elif item["status"] == "Unsupported":
+                        st.write("**Most Relevant PDF Evidence:**")
 
-                            st.warning("Unsupported")
+                        if verification["evidence"]:
+
+                            st.write(
+                                verification["evidence"]
+                            )
 
                         else:
 
-                            st.info("Needs Review")
+                            st.info(
+                                "No relevant evidence sentence found."
+                            )
+
+                        st.divider()
+
+                    # ==========================================
+                    # 7. NLI VERIFICATION
+                    # ==========================================
+
+                    st.header(
+                        "3. Natural Language Inference (NLI)"
+                    )
+
+                    st.write(
+                        "The English-translated claims are checked "
+                        "against the reference PDF."
+                    )
+
+                    for index, item in enumerate(
+                        result["translated_claims"]
+                    ):
+
+                        original_claim = item["original_claim"]
+                        english_claim = item["english_claim"]
+
+                        st.subheader(f"Claim {index + 1}")
+
+                        st.write("**Original Claim:**")
+                        st.write(original_claim)
+
+                        st.write("**English Translation:**")
+                        st.write(english_claim)
+
+                        nli_result = check_claim_nli(
+                            pdf_text,
+                            english_claim
+                        )
+
+                        st.write("**NLI Verification:**")
+
+                        if nli_result["status"] == "Supported":
+
+                            st.success("Supported")
+
+                        elif nli_result["status"] == "Contradicted":
+
+                            st.error("Contradicted")
+
+                        else:
+
+                            st.warning(nli_result["status"])
+
+                        st.write("**NLI Confidence Scores:**")
+
+                        st.json(nli_result["scores"])
+
+                        st.write("**Relevant PDF Evidence:**")
+
+                        if nli_result["evidence"]:
+
+                            for evidence_sentence in (
+                                nli_result["evidence"]
+                            ):
+
+                                st.write("•", evidence_sentence)
+
+                        else:
+
+                            st.info(
+                                "No relevant evidence sentences found."
+                            )
 
                         st.divider()
 
         except Exception as e:
 
-            st.error(f"Verification Error: {e}")
+            st.error(f"An error occurred: {e}")
 
 
 # ==========================================
-# SECTION 3: CROSS-LANGUAGE COMPARISON
+# 8. CROSS-LANGUAGE COMPARISON
 # ==========================================
 
 st.divider()
 
-st.header("3. Cross-Language Claim Comparison")
+st.header("4. Cross-Language Claim Comparison")
 
 st.write(
-    "Compare claims written in English, Malayalam, or Tamil."
+    "Compare two claims written in different languages "
+    "to identify whether they have similar meanings."
 )
-
-
-# Use a form to submit both claims together
 
 with st.form("cross_language_form"):
 
-    claim_1 = st.text_area(
-        "Enter First Claim",
-        placeholder="Enter the first claim...",
-        key="first_claim"
-    )
+    claim_1 = st.text_area("Enter First Claim")
 
-    claim_2 = st.text_area(
-        "Enter Second Claim",
-        placeholder="Enter the second claim...",
-        key="second_claim"
-    )
+    claim_2 = st.text_area("Enter Second Claim")
 
-    compare_button = st.form_submit_button(
-        "Compare Claims"
-    )
+    compare_button = st.form_submit_button("Compare Claims")
 
+    if compare_button:
 
-# PROCESS COMPARISON
+        if not claim_1.strip() or not claim_2.strip():
 
-if compare_button:
+            st.warning("Please enter both claims.")
 
-    if not claim_1.strip() or not claim_2.strip():
+        else:
 
-        st.warning("Please enter both claims.")
-
-    else:
-
-        try:
-
-            with st.spinner(
-                "Detecting languages, translating and comparing claims..."
-            ):
+            try:
 
                 comparison = compare_languages(
                     [claim_1, claim_2]
                 )
 
-            st.subheader("Comparison Results")
+                st.subheader("Comparison Results")
 
-            for i, item in enumerate(
-                comparison["processed_results"], start=1
-            ):
+                st.write(comparison)
 
-                st.write(f"Claim {i}")
+            except Exception as e:
 
-                st.write(
-                    "Detected Language:",
-                    item["language"]
-                )
+                st.error(f"Comparison error: {e}")
 
-                st.write(
-                    "English Translation:",
-                    item["translated_text"]
-                )
 
-                st.divider()
+# ==========================================
+# 9. FOOTER
+# ==========================================
 
-            for item in comparison["comparisons"]:
+st.divider()
 
-                score = item["similarity"]
-
-                st.write(
-                    "Similarity Score:",
-                    score
-                )
-
-                st.progress(
-                    max(0.0, min(1.0, float(score)))
-                )
-
-                if item["same_meaning"]:
-
-                    st.success(
-                        "Both claims have similar meanings."
-                    )
-
-                else:
-
-                    st.warning(
-                        "The claims may have different meanings."
-                    )
-
-        except Exception as e:
-
-            st.error(
-                f"Cross-Language Comparison Error: {e}"
-            )
+st.caption(
+    "LLM Hallucination Checker | "
+    "Multilingual AI-Based Answer Verification System"
+)
